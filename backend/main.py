@@ -36,11 +36,21 @@ from app.transcript import extract_video_id, fetch_youtube_transcript
 
 load_dotenv()
 
-app = FastAPI(title="ClipForge AI - Content Repurposing SaaS", version="0.2.0")
+app = FastAPI(title="Cliply - Content Repurposing SaaS", version="0.3.0")
+
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,https://cliply-indol-sigma.vercel.app",
+    ).split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=cors_origins,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

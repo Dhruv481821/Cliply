@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: cliply-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    envVars:
+      - key: AI_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: HEAD_ADMIN_EMAIL
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://cliply-indol-sigma.vercel.app,http://localhost:3000

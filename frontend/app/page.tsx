@@ -174,32 +174,59 @@ export default function Home() {
       .catch(() => setHealth(null));
 
     if (supabase) {
-      const { data: sub } = supabase.auth.onAuthStateChange(async (event, session) => {
-        if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session?.user?.email) {
-          const existingToken = window.localStorage.getItem("clipforge_token");
-          if (existingToken) return;
-          try {
-            const syncRes = await fetch(`${API_BASE}/api/auth/oauth-sync`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                name:
-                  (session.user.user_metadata?.full_name as string) ||
-                  session.user.email.split("@")[0],
-                email: session.user.email,
-              }),
-            });
-            const syncData = await syncRes.json();
-            if (syncRes.ok && syncData.token) {
-              window.localStorage.setItem("clipforge_token", syncData.token);
-              setToken(syncData.token);
-              setUser(syncData.user);
-              setShowAuthModal(false);
-              fetchUserPacks(syncData.token);
+      const syncOAuthSession = async (session: { user?: { email?: string; user_metadata?: Record<string, unknown> } } | null) => {
+        const email = session?.user?.email;
+        if (!email) return;
+        const name =
+          (session?.user?.user_metadata?.full_name as string) ||
+          (session?.user?.user_metadata?.name as string) ||
+          email.split("@")[0];
+
+        try {
+          const syncRes = await fetch(`${API_BASE}/api/auth/oauth-sync`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, email }),
+          });
+          const syncData = await syncRes.json();
+          if (syncRes.ok && syncData.token) {
+            window.localStorage.setItem("clipforge_token", syncData.token);
+            setToken(syncData.token);
+            setUser(syncData.user);
+            setShowAuthModal(false);
+            fetchUserPacks(syncData.token);
+            if (window.location.search.includes("code=")) {
+              window.history.replaceState({}, "", window.location.pathname);
             }
-          } catch {
-            // ignore
+            return;
           }
+          setError(syncData.detail || "Google login sync failed on backend.");
+        } catch {
+          // Backend unreachable (e.g. live Vercel without deployed backend) — keep Google session visible
+          setUser((prev) =>
+            prev || {
+              id: 0,
+              name,
+              email,
+              credits: 2,
+              plan: "free",
+              role: "user",
+            }
+          );
+          setShowAuthModal(false);
+          setError("Google login successful, par backend server offline/unreachable hai (localhost:8000 check karo).");
+        }
+      };
+
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session) {
+          syncOAuthSession(data.session);
+        }
+      });
+
+      const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+        if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) {
+          syncOAuthSession(session);
         }
       });
       return () => sub.subscription.unsubscribe();
