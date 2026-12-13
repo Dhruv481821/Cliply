@@ -11,6 +11,7 @@ class ViralClip(BaseModel):
     start_time: str
     end_time: str
     start_seconds: int = 0
+    virality_score: int = 88
     hook: str
     why_viral: str
     script: str
@@ -19,6 +20,7 @@ class ViralClip(BaseModel):
 class LinkedInPost(BaseModel):
     format: str
     title: str
+    virality_score: int = 86
     content: str
     hashtags: list[str] = Field(default_factory=list)
 
@@ -176,6 +178,7 @@ Return ONLY valid JSON:
       "start_time": "MM:SS",
       "end_time": "MM:SS",
       "start_seconds": 120,
+      "virality_score": 92,
       "hook": "Scroll-stopping first 3-second spoken hook",
       "why_viral": "1 sentence explaining why viewers will watch till the end",
       "script": "Concise 45-60s Reels/Shorts script under 60 words"
@@ -204,6 +207,7 @@ Return ONLY valid JSON matching this exact schema:
       "start_time": "MM:SS",
       "end_time": "MM:SS",
       "start_seconds": 120,
+      "virality_score": 92,
       "hook": "Scroll-stopping first 3-second spoken hook",
       "why_viral": "1 sentence explaining why viewers will watch till the end",
       "script": "60-second ready-to-record Reels/Shorts script based on this segment"
@@ -213,6 +217,7 @@ Return ONLY valid JSON matching this exact schema:
     {{
       "format": "Storytelling | Listicle | Contrarian",
       "title": "Internal label for the post",
+      "virality_score": 89,
       "content": "Full formatted LinkedIn post with short lines and strong hook",
       "hashtags": ["#tag1", "#tag2", "#tag3"]
     }}
@@ -271,6 +276,7 @@ def _demo_pack(transcript_text: str, tone_preset: str) -> RepurposePack:
                 start_time="00:15",
                 end_time="01:05",
                 start_seconds=15,
+                virality_score=94,
                 hook="Ek 30-minute video se poore mahine ka content kaise nikalein?",
                 why_viral="Directly solves creator burnout with a fast, actionable workflow.",
                 script=(
@@ -286,6 +292,7 @@ def _demo_pack(transcript_text: str, tone_preset: str) -> RepurposePack:
                 start_time="01:30",
                 end_time="02:20",
                 start_seconds=90,
+                virality_score=91,
                 hook="ChatGPT se likhi posts par views kyun nahi aate?",
                 why_viral="Contrarian take that calls out a relatable mistake.",
                 script=(
@@ -300,6 +307,7 @@ def _demo_pack(transcript_text: str, tone_preset: str) -> RepurposePack:
                 start_time="02:45",
                 end_time="03:35",
                 start_seconds=165,
+                virality_score=89,
                 hook="Agar pehle 3 second boring hain, toh baaki video koi nahi dekhega.",
                 why_viral="Clear tactical advice creators can apply immediately.",
                 script=(
@@ -585,4 +593,84 @@ TRANSCRIPT EXCERPT:
         if active_provider == "gemini" and not (api_key and api_key.strip()) and "429" in str(exc):
             pack = polish_pack(_demo_pack(transcript_text, tone_preset))
             return pack, "demo", "demo"
+        raise
+
+
+REWRITE_INSTRUCTIONS: dict[str, str] = {
+    "shorter": "Make this much tighter, punchier, and 40% shorter while keeping the core hook and impact.",
+    "hinglish": "Rewrite this in high-energy, conversational Hinglish (Hindi + English in Latin script) like top Indian creators.",
+    "stronger_hook": "Keep the body similar, but rewrite the opening 1-2 lines into a scroll-stopping, curiosity-driven viral hook.",
+}
+
+
+def rewrite_content(
+    text: str,
+    instruction: str = "shorter",
+    provider: str | None = None,
+    api_key: str | None = None,
+) -> str:
+    """Rewrite a single post, script, or tweet according to a quick editing instruction."""
+    if (provider or "").strip().lower() == "demo":
+        if instruction == "shorter":
+            return polish_text(text[:180].rstrip() + "...")
+        if instruction == "hinglish":
+            return polish_text(f"Sunno ek secret: {text}")
+        return polish_text(f"Wait — most creators miss this:\n\n{text}")
+
+    active_provider, resolved_key = _resolve_provider_and_key(provider, api_key)
+    if not resolved_key:
+        return polish_text(text)
+
+    guide = REWRITE_INSTRUCTIONS.get(instruction, REWRITE_INSTRUCTIONS["shorter"])
+    prompt = (
+        f"You are an expert social media editor. {guide}\n"
+        "Return ONLY the rewritten text (no quotes, no preamble, no explanation).\n\n"
+        f"ORIGINAL:\n{text[:4000]}"
+    )
+
+    if active_provider == "gemini":
+        from google import genai
+
+        client = genai.Client(api_key=resolved_key)
+        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        resp = client.models.generate_content(model=model_name, contents=prompt)
+        return polish_text(resp.text or text)
+
+    from openai import OpenAI
+
+    if active_provider == "groq":
+        client = OpenAI(api_key=resolved_key, base_url="https://api.groq.com/openai/v1")
+        model_name = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+    else:
+        client = OpenAI(api_key=resolved_key)
+        model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+    try:
+        comp = client.chat.completions.create(
+            model=model_name,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.7,
+            max_tokens=600,
+        )
+        return polish_text((comp.choices[0].message.content or "").strip() or text)
+    except Exception:
+        if active_provider == "groq":
+            all_models = [
+                m.id
+                for m in client.models.list().data
+                if not any(s in m.id.lower() for s in ("whisper", "guard", "tts", "safeguard"))
+            ]
+            for candidate in all_models[:3]:
+                try:
+                    comp = client.chat.completions.create(
+                        model=candidate,
+                        messages=[{"role": "user", "content": prompt}],
+                        temperature=0.7,
+                        max_tokens=600,
+                    )
+                    out = (comp.choices[0].message.content or "").strip()
+                    if out:
+                        return polish_text(out)
+                except Exception:
+                    continue
         raise

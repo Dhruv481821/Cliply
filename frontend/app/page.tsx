@@ -9,6 +9,7 @@ interface ViralClip {
   start_time: string;
   end_time: string;
   start_seconds: number;
+  virality_score?: number;
   hook: string;
   why_viral: string;
   script: string;
@@ -17,6 +18,7 @@ interface ViralClip {
 interface LinkedInPost {
   format: string;
   title: string;
+  virality_score?: number;
   content: string;
   hashtags: string[];
 }
@@ -120,6 +122,9 @@ export default function Home() {
   const [clipDuration, setClipDuration] = useState<number>(30);
   const [clipSpeed, setClipSpeed] = useState<number>(1.0);
   const [clipMute, setClipMute] = useState<boolean>(false);
+  const [clipCaptions, setClipCaptions] = useState<boolean>(true);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [rewritingKey, setRewritingKey] = useState<string | null>(null);
 
   function fetchUserPacks(jwtToken: string) {
     fetch(`${API_BASE}/api/packs`, {
@@ -454,6 +459,10 @@ export default function Home() {
           framing: clipFraming,
           speed: clipSpeed,
           mute_audio: clipMute,
+          auto_captions: clipCaptions,
+          provider,
+          api_key: apiKey.trim() || null,
+          fallback_script: clip.script,
         }),
       });
       const data = await res.json();
@@ -491,6 +500,82 @@ export default function Home() {
     } catch {
       // Clipboard blocked in non-HTTPS contexts
     }
+  }
+
+  async function handleRewrite(
+    key: string,
+    text: string,
+    instruction: "shorter" | "hinglish" | "stronger_hook",
+    onApply: (nextText: string) => void
+  ) {
+    if (!token) {
+      setShowAuthModal(true);
+      return;
+    }
+    setRewritingKey(key);
+    setError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/ai/rewrite`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          text,
+          instruction,
+          provider,
+          api_key: apiKey.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Rewrite failed.");
+      onApply(data.rewritten_text);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Rewrite failed.");
+    } finally {
+      setRewritingKey(null);
+    }
+  }
+
+  function handleExportPack() {
+    if (!currentRecord?.pack) return;
+    const p = currentRecord.pack;
+    const lines = [
+      `# Cliply Content Pack`,
+      ``,
+      `## Summary`,
+      p.summary,
+      ``,
+      `## Voice Profile`,
+      p.voice_profile,
+      ``,
+      `## Viral Reels / Shorts`,
+      ...p.viral_clips.flatMap((c, i) => [
+        `### ${i + 1}. ${c.title} (${c.start_time} - ${c.end_time}) [Virality: ${c.virality_score ?? 88}/100]`,
+        `**Hook:** ${c.hook}`,
+        ``,
+        c.script,
+        ``,
+      ]),
+      `## LinkedIn Posts`,
+      ...p.linkedin_posts.flatMap((l, i) => [
+        `### ${i + 1}. [${l.format}] ${l.title} [Virality: ${l.virality_score ?? 86}/100]`,
+        l.content,
+        l.hashtags.join(" "),
+        ``,
+      ]),
+      `## X / Twitter Thread`,
+      `1/ ${p.x_thread.hook_tweet}`,
+      ...p.x_thread.tweets.map((t, i) => `${i + 2}/ ${t}`),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `cliply-pack-${currentRecord.id}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async function handleDeletePack(id: string) {
@@ -909,39 +994,49 @@ export default function Home() {
 
             {/* Right Panel: Generated Content Tabs */}
             <div className="lg:col-span-7 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("reels")}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                      activeTab === "reels"
+                        ? "bg-violet-600 text-white"
+                        : "bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    Reels / Shorts ({activePack.viral_clips.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("linkedin")}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                      activeTab === "linkedin"
+                        ? "bg-violet-600 text-white"
+                        : "bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    LinkedIn Posts ({activePack.linkedin_posts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("x")}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                      activeTab === "x"
+                        ? "bg-violet-600 text-white"
+                        : "bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    X Thread ({activePack.x_thread.tweets.length + 1} tweets)
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setActiveTab("reels")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
-                    activeTab === "reels"
-                      ? "bg-violet-600 text-white"
-                      : "bg-zinc-950 text-zinc-400 hover:text-zinc-200"
-                  }`}
+                  onClick={handleExportPack}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-xs font-medium text-zinc-200 transition"
                 >
-                  Reels / Shorts ({activePack.viral_clips.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("linkedin")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
-                    activeTab === "linkedin"
-                      ? "bg-violet-600 text-white"
-                      : "bg-zinc-950 text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  LinkedIn Posts ({activePack.linkedin_posts.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("x")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
-                    activeTab === "x"
-                      ? "bg-violet-600 text-white"
-                      : "bg-zinc-950 text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  X Thread ({activePack.x_thread.tweets.length + 1} tweets)
+                  Export Pack (.md)
                 </button>
               </div>
 
@@ -1022,8 +1117,17 @@ export default function Home() {
                         </select>
                       </div>
 
-                      <div className="flex items-end pb-1">
+                      <div className="flex flex-col justify-end gap-1.5 pb-1">
                         <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={clipCaptions}
+                            onChange={(e) => setClipCaptions(e.target.checked)}
+                            className="accent-fuchsia-500 rounded"
+                          />
+                          Auto Captions
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={clipMute}
@@ -1043,9 +1147,14 @@ export default function Home() {
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                          <span className="text-[11px] font-mono text-violet-400">
-                            CLIP #{idx + 1} • {clip.start_time} – {clip.end_time}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-mono text-violet-400">
+                              CLIP #{idx + 1} • {clip.start_time} – {clip.end_time}
+                            </span>
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                              Virality {clip.virality_score ?? 88}/100
+                            </span>
+                          </div>
                           <h4 className="text-sm font-semibold text-white mt-0.5">
                             {clip.title}
                           </h4>
@@ -1061,6 +1170,15 @@ export default function Home() {
                           </button>
                           <button
                             type="button"
+                            onClick={() =>
+                              setEditingKey(editingKey === `clip-${idx}` ? null : `clip-${idx}`)
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-xs text-zinc-300"
+                          >
+                            {editingKey === `clip-${idx}` ? "Done" : "Edit"}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleCopy(clip.script, `clip-${idx}`)}
                             className="px-3 py-1 rounded-lg bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-xs text-zinc-200"
                           >
@@ -1073,9 +1191,58 @@ export default function Home() {
                         <strong>3-Sec Hook:</strong> {clip.hook}
                       </div>
 
-                      <pre className="whitespace-pre-wrap font-sans text-sm text-zinc-200 leading-relaxed">
-                        {clip.script}
-                      </pre>
+                      {editingKey === `clip-${idx}` ? (
+                        <textarea
+                          rows={5}
+                          value={clip.script}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCurrentRecord((prev) => {
+                              if (!prev) return prev;
+                              const clips = prev.pack.viral_clips.map((c, i) =>
+                                i === idx ? { ...c, script: val } : c
+                              );
+                              return { ...prev, pack: { ...prev.pack, viral_clips: clips } };
+                            });
+                          }}
+                          className="w-full bg-zinc-900 border border-violet-500/50 rounded-xl p-3 text-sm text-zinc-100"
+                        />
+                      ) : (
+                        <pre className="whitespace-pre-wrap font-sans text-sm text-zinc-200 leading-relaxed">
+                          {clip.script}
+                        </pre>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-[11px] text-zinc-500 mr-1">AI Rewrite:</span>
+                        {(
+                          [
+                            ["shorter", "Shorter"],
+                            ["hinglish", "More Hinglish"],
+                            ["stronger_hook", "Stronger Hook"],
+                          ] as const
+                        ).map(([inst, label]) => (
+                          <button
+                            key={inst}
+                            type="button"
+                            disabled={rewritingKey === `clip-${idx}`}
+                            onClick={() =>
+                              handleRewrite(`clip-${idx}`, clip.script, inst, (next) => {
+                                setCurrentRecord((prev) => {
+                                  if (!prev) return prev;
+                                  const clips = prev.pack.viral_clips.map((c, i) =>
+                                    i === idx ? { ...c, script: next } : c
+                                  );
+                                  return { ...prev, pack: { ...prev.pack, viral_clips: clips } };
+                                });
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-md border border-zinc-800 bg-zinc-900 hover:border-violet-500/50 text-[11px] text-zinc-300 disabled:opacity-50"
+                          >
+                            {rewritingKey === `clip-${idx}` ? "Rewriting..." : label}
+                          </button>
+                        ))}
+                      </div>
 
                       {cutClipUrls[idx] && (
                         <div className="pt-2 border-t border-zinc-800 flex flex-col sm:flex-row items-center gap-4">
@@ -1112,24 +1279,99 @@ export default function Home() {
                         key={idx}
                         className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-3"
                       >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[11px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 font-medium">
                               {post.format}
                             </span>
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                              {post.virality_score ?? 86}/100
+                            </span>
                             <h4 className="text-sm font-semibold text-white">{post.title}</h4>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(fullPost, `li-${idx}`)}
-                            className="px-3 py-1 rounded-lg bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-xs text-zinc-200 shrink-0"
-                          >
-                            {copiedId === `li-${idx}` ? "Copied!" : "Copy Post"}
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingKey(editingKey === `li-${idx}` ? null : `li-${idx}`)
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-xs text-zinc-300"
+                            >
+                              {editingKey === `li-${idx}` ? "Done" : "Edit"}
+                            </button>
+                            <a
+                              href={`https://www.linkedin.com/feed/?shareActive=true&mini=true&text=${encodeURIComponent(fullPost)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-medium text-white"
+                            >
+                              Post on LinkedIn
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(fullPost, `li-${idx}`)}
+                              className="px-3 py-1 rounded-lg bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-xs text-zinc-200"
+                            >
+                              {copiedId === `li-${idx}` ? "Copied!" : "Copy"}
+                            </button>
+                          </div>
                         </div>
-                        <pre className="whitespace-pre-wrap font-sans text-sm text-zinc-200 leading-relaxed">
-                          {post.content}
-                        </pre>
+
+                        {editingKey === `li-${idx}` ? (
+                          <textarea
+                            rows={6}
+                            value={post.content}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setCurrentRecord((prev) => {
+                                if (!prev) return prev;
+                                const posts = prev.pack.linkedin_posts.map((p, i) =>
+                                  i === idx ? { ...p, content: val } : p
+                                );
+                                return { ...prev, pack: { ...prev.pack, linkedin_posts: posts } };
+                              });
+                            }}
+                            className="w-full bg-zinc-900 border border-violet-500/50 rounded-xl p-3 text-sm text-zinc-100"
+                          />
+                        ) : (
+                          <pre className="whitespace-pre-wrap font-sans text-sm text-zinc-200 leading-relaxed">
+                            {post.content}
+                          </pre>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-zinc-500 mr-1">AI Rewrite:</span>
+                          {(
+                            [
+                              ["shorter", "Shorter"],
+                              ["hinglish", "More Hinglish"],
+                              ["stronger_hook", "Stronger Hook"],
+                            ] as const
+                          ).map(([inst, label]) => (
+                            <button
+                              key={inst}
+                              type="button"
+                              disabled={rewritingKey === `li-${idx}`}
+                              onClick={() =>
+                                handleRewrite(`li-${idx}`, post.content, inst, (next) => {
+                                  setCurrentRecord((prev) => {
+                                    if (!prev) return prev;
+                                    const posts = prev.pack.linkedin_posts.map((p, i) =>
+                                      i === idx ? { ...p, content: next } : p
+                                    );
+                                    return {
+                                      ...prev,
+                                      pack: { ...prev.pack, linkedin_posts: posts },
+                                    };
+                                  });
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-md border border-zinc-800 bg-zinc-900 hover:border-violet-500/50 text-[11px] text-zinc-300 disabled:opacity-50"
+                            >
+                              {rewritingKey === `li-${idx}` ? "Rewriting..." : label}
+                            </button>
+                          ))}
+                        </div>
                         {post.hashtags.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             {post.hashtags.map((tag, tIdx) => (
@@ -1167,33 +1409,223 @@ export default function Home() {
                   </div>
 
                   <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 space-y-2">
-                    <span className="text-[11px] font-semibold text-violet-300">
-                      TWEET 1 (HOOK)
-                    </span>
-                    <p className="text-sm text-white whitespace-pre-wrap leading-relaxed">
-                      {activePack.x_thread.hook_tweet}
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-violet-300">
+                        TWEET 1 (HOOK)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
+                            activePack.x_thread.hook_tweet
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-[11px] text-white"
+                        >
+                          Post on X
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingKey(editingKey === "x-hook" ? null : "x-hook")
+                          }
+                          className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-[11px] text-zinc-300"
+                        >
+                          {editingKey === "x-hook" ? "Done" : "Edit"}
+                        </button>
+                      </div>
+                    </div>
+                    {editingKey === "x-hook" ? (
+                      <textarea
+                        rows={3}
+                        value={activePack.x_thread.hook_tweet}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCurrentRecord((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  pack: {
+                                    ...prev.pack,
+                                    x_thread: { ...prev.pack.x_thread, hook_tweet: val },
+                                  },
+                                }
+                              : prev
+                          );
+                        }}
+                        className="w-full bg-zinc-900 border border-violet-500/50 rounded-xl p-2.5 text-sm text-white"
+                      />
+                    ) : (
+                      <p className="text-sm text-white whitespace-pre-wrap leading-relaxed">
+                        {activePack.x_thread.hook_tweet}
+                      </p>
+                    )}
                   </div>
 
                   {activePack.x_thread.tweets.map((tweet, idx) => (
                     <div
                       key={idx}
-                      className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 flex items-start justify-between gap-3"
+                      className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-2"
                     >
-                      <p className="text-sm text-zinc-200 whitespace-pre-wrap leading-relaxed">
-                        {tweet}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(tweet, `tw-${idx}`)}
-                        className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-[11px] text-zinc-300 shrink-0"
-                      >
-                        {copiedId === `tw-${idx}` ? "Copied!" : "Copy"}
-                      </button>
+                      <div className="flex items-start justify-between gap-3">
+                        {editingKey === `tw-${idx}` ? (
+                          <textarea
+                            rows={3}
+                            value={tweet}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setCurrentRecord((prev) => {
+                                if (!prev) return prev;
+                                const tweets = prev.pack.x_thread.tweets.map((t, i) =>
+                                  i === idx ? val : t
+                                );
+                                return {
+                                  ...prev,
+                                  pack: {
+                                    ...prev.pack,
+                                    x_thread: { ...prev.pack.x_thread, tweets },
+                                  },
+                                };
+                              });
+                            }}
+                            className="w-full bg-zinc-900 border border-violet-500/50 rounded-xl p-2.5 text-sm text-white"
+                          />
+                        ) : (
+                          <p className="text-sm text-zinc-200 whitespace-pre-wrap leading-relaxed">
+                            {tweet}
+                          </p>
+                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingKey(editingKey === `tw-${idx}` ? null : `tw-${idx}`)
+                            }
+                            className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-[11px] text-zinc-300"
+                          >
+                            {editingKey === `tw-${idx}` ? "Done" : "Edit"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(tweet, `tw-${idx}`)}
+                            className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-[11px] text-zinc-300"
+                          >
+                            {copiedId === `tw-${idx}` ? "Copied!" : "Copy"}
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
+            </div>
+          </section>
+        ) : !user ? (
+          <section className="space-y-8 pt-2">
+            {/* SaaS Landing Hero */}
+            <div className="rounded-3xl border border-zinc-800 bg-gradient-to-br from-violet-950/40 via-zinc-900/70 to-fuchsia-950/30 p-7 sm:p-10 text-center space-y-5">
+              <span className="inline-block text-[11px] font-semibold uppercase tracking-widest px-3 py-1 rounded-full border border-violet-500/40 bg-violet-500/10 text-violet-300">
+                AI Content Repurposing &amp; Auto 9:16 Studio
+              </span>
+              <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-white max-w-2xl mx-auto">
+                Turn 1 Long Video into 10+ Viral Reels, LinkedIn Posts &amp; X Threads
+              </h2>
+              <p className="text-sm text-zinc-400 max-w-xl mx-auto">
+                Paste a YouTube link or upload your raw video. Cliply clones your brand voice, finds
+                high-retention moments, and cuts HD++ 9:16 clips with burned-in captions.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("signup");
+                    setShowAuthModal(true);
+                  }}
+                  className="px-6 py-3 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:opacity-90 text-sm font-semibold text-white shadow-lg shadow-violet-600/25"
+                >
+                  Start Free (2 Credits)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("login");
+                    setShowAuthModal(true);
+                  }}
+                  className="px-5 py-3 rounded-xl border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-sm font-medium text-zinc-200"
+                >
+                  Sign In
+                </button>
+              </div>
+            </div>
+
+            {/* Pricing Section */}
+            <div className="space-y-4">
+              <div className="text-center">
+                <h3 className="text-lg font-semibold text-white">Simple Creator Pricing</h3>
+                <p className="text-xs text-zinc-400">Start free, upgrade only when you grow.</p>
+              </div>
+              <div className="grid md:grid-cols-3 gap-4">
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 flex flex-col justify-between space-y-4">
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-zinc-400">FREE STARTER</span>
+                    <div className="text-2xl font-bold text-white">₹0</div>
+                    <ul className="text-xs text-zinc-400 space-y-1.5 pt-2">
+                      <li>• 2 Full Content Packs</li>
+                      <li>• 9:16 HD++ Reel Cutter</li>
+                      <li>• LinkedIn + X Thread Generator</li>
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthModal(true)}
+                    className="w-full py-2 rounded-xl border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-xs font-medium text-white"
+                  >
+                    Get Started Free
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-violet-500/60 bg-violet-950/20 p-5 flex flex-col justify-between space-y-4 shadow-lg shadow-violet-500/10">
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-violet-300">CREATOR PRO</span>
+                    <div className="text-2xl font-bold text-white">
+                      ₹799 <span className="text-xs font-normal text-zinc-400">/ month</span>
+                    </div>
+                    <ul className="text-xs text-zinc-300 space-y-1.5 pt-2">
+                      <li>• 25 Video Packs / month</li>
+                      <li>• Hormozi Auto Burned-in Captions</li>
+                      <li>• Brand Voice Cloning + AI Rewrite</li>
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthModal(true)}
+                    className="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white"
+                  >
+                    Start Creator Plan
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 flex flex-col justify-between space-y-4">
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-fuchsia-300">AGENCY</span>
+                    <div className="text-2xl font-bold text-white">
+                      ₹2,499 <span className="text-xs font-normal text-zinc-400">/ month</span>
+                    </div>
+                    <ul className="text-xs text-zinc-400 space-y-1.5 pt-2">
+                      <li>• 100 Video Packs + 4K Vertical</li>
+                      <li>• 15-Min Long Podcast Chunking</li>
+                      <li>• Multi-Client Brand Voices</li>
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthModal(true)}
+                    className="w-full py-2 rounded-xl border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-xs font-medium text-white"
+                  >
+                    Choose Agency
+                  </button>
+                </div>
+              </div>
             </div>
           </section>
         ) : (
@@ -1202,9 +1634,8 @@ export default function Home() {
               Ready to Repurpose Your First Video
             </h3>
             <p className="text-xs text-zinc-400 max-w-md mx-auto">
-              {user
-                ? "Upar YouTube URL ya apna transcript paste karo, tone select karo, aur 1 click mein Viral Shorts scripts, LinkedIn posts, aur X thread pao."
-                : "Start karne ke liye top-right se Sign Up karo (2 Free Credits milenge), phir apna pehla Content Pack generate karo!"}
+              Upar YouTube URL ya apna transcript paste karo, tone select karo, aur 1 click mein
+              Viral Shorts scripts, LinkedIn posts, aur X thread pao.
             </p>
           </section>
         )}

@@ -23,7 +23,7 @@ from app.auth import (
     signup_user,
     upgrade_user_plan,
 )
-from app.brain import TONE_PRESETS, generate_repurpose_pack
+from app.brain import TONE_PRESETS, generate_repurpose_pack, rewrite_content
 from app.clipper import (
     CLIPS_DIR,
     UPLOADS_DIR,
@@ -86,6 +86,17 @@ class CutClipRequest(BaseModel):
     framing: str = "crop"
     speed: float = 1.0
     mute_audio: bool = False
+    auto_captions: bool = False
+    provider: str | None = None
+    api_key: str | None = None
+    fallback_script: str | None = None
+
+
+class RewriteRequest(BaseModel):
+    text: str
+    instruction: str = "shorter"
+    provider: str | None = None
+    api_key: str | None = None
 
 
 @app.get("/health")
@@ -165,6 +176,25 @@ def api_admin_add_credits(
 ) -> dict:
     updated = admin_add_credits(req.user_id, req.credits)
     return {"user": updated}
+
+
+@app.post("/api/ai/rewrite")
+def api_rewrite(
+    req: RewriteRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="Text cannot be empty.")
+    try:
+        rewritten = rewrite_content(
+            text=req.text,
+            instruction=req.instruction,
+            provider=req.provider,
+            api_key=req.api_key,
+        )
+        return {"rewritten_text": rewritten}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Rewrite failed: {exc}") from exc
 
 
 @app.post("/api/ai/test")
@@ -336,6 +366,10 @@ def cut_clip(
             framing=req.framing,
             speed=req.speed,
             mute_audio=req.mute_audio,
+            auto_captions=req.auto_captions,
+            provider=req.provider,
+            api_key=req.api_key,
+            fallback_script=req.fallback_script,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Video clipping failed: {exc}") from exc
