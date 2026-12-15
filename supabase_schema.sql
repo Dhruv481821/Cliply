@@ -27,3 +27,7 @@ create table if not exists public.cliply_packs (
 -- Keep tables accessible via service_role / secret key from backend
 alter table public.cliply_users enable row level security;
 alter table public.cliply_packs enable row level security;
+
+grant all on table public.cliply_users to service_role;
+grant all on table public.cliply_packs to service_role;
+grant usage, select on all sequences in schema public to service_role;

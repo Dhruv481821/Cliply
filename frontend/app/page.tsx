@@ -179,9 +179,11 @@ export default function Home() {
       .catch(() => setHealth(null));
 
     if (supabase) {
+      let oauthSyncInFlight = false;
       const syncOAuthSession = async (session: { user?: { email?: string; user_metadata?: Record<string, unknown> } } | null) => {
         const email = session?.user?.email;
-        if (!email) return;
+        if (!email || oauthSyncInFlight || window.localStorage.getItem("clipforge_token")) return;
+        oauthSyncInFlight = true;
         const name =
           (session?.user?.user_metadata?.full_name as string) ||
           (session?.user?.user_metadata?.name as string) ||

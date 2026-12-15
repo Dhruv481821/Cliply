@@ -223,7 +223,13 @@ def oauth_sync_user(name: str, email: str) -> dict[str, Any]:
     row = _find_user_by_email(clean_email)
     if not row:
         random_pw = secrets.token_urlsafe(24)
-        row = _create_user_record(name or clean_email.split("@")[0], clean_email, _hash_password(random_pw))
+        try:
+            row = _create_user_record(name or clean_email.split("@")[0], clean_email, _hash_password(random_pw))
+        except HTTPException:
+            # Concurrent OAuth sync call may have just inserted the user
+            row = _find_user_by_email(clean_email)
+            if not row:
+                raise
     return {"token": _create_token(row["id"], row["email"]), "user": _public_user(row)}
 
 
