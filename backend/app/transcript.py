@@ -179,19 +179,41 @@ def _fetch_via_whisper(video_id: str, provider: str | None, api_key: str | None)
 
 def _fetch_via_supadata(video_id: str) -> list[dict[str, Any]]:
     import os
+    import time
 
     supadata_key = os.getenv("SUPADATA_API_KEY", "").strip()
     if not supadata_key:
         raise ValueError("SUPADATA_API_KEY not configured")
 
+    headers = {"x-api-key": supadata_key}
     resp = requests.get(
         "https://api.supadata.ai/v1/youtube/transcript",
         params={"videoId": video_id, "text": "false"},
-        headers={"x-api-key": supadata_key},
-        timeout=20,
+        headers=headers,
+        timeout=45,
     )
     resp.raise_for_status()
     data = resp.json()
+
+    # Long videos (2hr+ podcasts) return HTTP 202 with a jobId for async processing
+    if resp.status_code == 202 or (isinstance(data, dict) and data.get("jobId") and not data.get("content")):
+        job_id = data["jobId"]
+        poll_url = f"https://api.supadata.ai/v1/transcript/{job_id}"
+        for _ in range(25):
+            time.sleep(3)
+            poll_resp = requests.get(poll_url, headers=headers, timeout=30)
+            if poll_resp.status_code == 404:
+                poll_url = f"https://api.supadata.ai/v1/youtube/transcript/{job_id}"
+                poll_resp = requests.get(poll_url, headers=headers, timeout=30)
+            poll_resp.raise_for_status()
+            poll_data = poll_resp.json()
+            status = str(poll_data.get("status", "")).lower()
+            if status == "completed" or poll_data.get("content"):
+                data = poll_data
+                break
+            if status == "failed":
+                raise ValueError(f"Supadata job failed: {poll_data.get('error', 'unknown error')}")
+
     content = data.get("content") or []
     segments: list[dict[str, Any]] = []
     for item in content:
