@@ -39,16 +39,35 @@ def fetch_youtube_source(youtube_url: str, video_id: str) -> Path:
 
     ffmpeg_exe = get_ffmpeg_path()
     out_template = str(UPLOADS_DIR / f"yt_{video_id}.%(ext)s")
-    ydl_opts = {
-        "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-        "merge_output_format": "mp4",
-        "outtmpl": out_template,
-        "ffmpeg_location": ffmpeg_exe,
-        "quiet": True,
-        "no_warnings": True,
-    }
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([youtube_url])
+
+    # Try multiple yt-dlp player clients (android_vr / ios / default) for cloud compatibility
+    client_configs = [
+        {"youtube": {"player_client": ["android_vr", "ios"]}},
+        {"youtube": {"player_client": ["tv", "web"]}},
+        {},
+    ]
+    last_err: Exception | None = None
+    for extractor_args in client_configs:
+        ydl_opts: dict = {
+            "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "merge_output_format": "mp4",
+            "outtmpl": out_template,
+            "ffmpeg_location": ffmpeg_exe,
+            "quiet": True,
+            "no_warnings": True,
+        }
+        if extractor_args:
+            ydl_opts["extractor_args"] = extractor_args
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([youtube_url])
+            break
+        except Exception as exc:
+            last_err = exc
+            continue
+    else:
+        if last_err:
+            raise last_err
 
     if cached_path.exists():
         return cached_path

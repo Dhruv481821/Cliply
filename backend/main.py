@@ -350,10 +350,10 @@ def cut_clip(
             source_path = fetch_youtube_source(req.youtube_url, video_id)
         except Exception as exc:
             err_msg = str(exc)
-            if "not a bot" in err_msg or "Sign in" in err_msg:
+            if "not a bot" in err_msg or "Sign in" in err_msg or "player response" in err_msg:
                 raise HTTPException(
                     status_code=422,
-                    detail="YouTube blocked automated video download from this IP. Please upload the .mp4 file manually for clipping.",
+                    detail="YouTube blocked direct MP4 video download from Render's cloud IP. Use 'Upload Video for Auto 9:16 Clips' (.mp4/.mov) to cut HD++ 9:16 Reels!",
                 ) from exc
             raise HTTPException(status_code=500, detail=f"YouTube video fetch failed: {err_msg}") from exc
     else:
