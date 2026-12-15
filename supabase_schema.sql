@@ -1,26 +1,22 @@
--- Run this in your Supabase SQL Editor to set up PulseClip AI tables & roles
+-- Run this in your Supabase SQL Editor (https://supabase.com/dashboard -> SQL Editor -> New Query)
 
-create table if not exists public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
+create table if not exists public.cliply_users (
+  id bigserial primary key,
   name text not null default 'Creator',
   email text unique not null,
+  password_hash text not null,
   credits integer not null default 2,
   plan text not null default 'free',
   role text not null default 'user' check (role in ('user', 'admin', 'head_admin')),
   created_at timestamptz not null default now()
 );
 
-alter table public.profiles enable row level security;
-
-create policy "Users can view own profile"
-  on public.profiles for select
-  using (auth.uid() = id);
-
-create table if not exists public.packs (
+create table if not exists public.cliply_packs (
   id text primary key,
-  user_id uuid references public.profiles(id) on delete cascade,
+  user_id bigint references public.cliply_users(id) on delete cascade,
   youtube_url text,
   video_id text,
+  duration_seconds integer not null default 0,
   tone_preset text,
   mode text,
   provider text,
@@ -28,8 +24,6 @@ create table if not exists public.packs (
   created_at timestamptz not null default now()
 );
 
-alter table public.packs enable row level security;
-
-create policy "Users can view own packs"
-  on public.packs for select
-  using (auth.uid() = user_id);
+-- Keep tables accessible via service_role / secret key from backend
+alter table public.cliply_users enable row level security;
+alter table public.cliply_packs enable row level security;

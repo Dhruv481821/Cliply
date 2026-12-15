@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.auth import (
+    _sb_config,
     admin_add_credits,
     deduct_credit,
     get_current_user,
@@ -107,6 +108,7 @@ def health() -> dict:
     )
     return {
         "status": "ok",
+        "database": "supabase" if _sb_config() else "sqlite",
         "has_env_key": has_env_key,
         "default_provider": os.getenv("AI_PROVIDER", "gemini"),
         "tone_presets": list(TONE_PRESETS.keys()),
