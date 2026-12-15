@@ -240,6 +240,36 @@ TRANSCRIPT:
 """
 
 
+def _repair_truncated_json(text: str) -> str:
+    """Close an unterminated string and balance open brackets if an LLM output was cut off."""
+    in_string = False
+    escaped = False
+    stack: list[str] = []
+    for ch in text:
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_string:
+            escaped = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if not in_string:
+            if ch in "{[":
+                stack.append("}" if ch == "{" else "]")
+            elif ch in "}]" and stack:
+                stack.pop()
+
+    repaired = text.rstrip().rstrip(",")
+    if in_string:
+        repaired += '"'
+    repaired = re.sub(r",\s*$", "", repaired)
+    while stack:
+        repaired += stack.pop()
+    return repaired
+
+
 def _extract_json(raw: str) -> dict[str, Any]:
     text = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
     if text.startswith("```"):
@@ -249,8 +279,15 @@ def _extract_json(raw: str) -> dict[str, Any]:
     end = text.rfind("}")
     if start != -1 and end != -1 and end > start:
         text = text[start : end + 1]
+    elif start != -1:
+        text = text[start:]
 
-    for candidate in (text, re.sub(r",\s*([}\]])", r"\1", text)):
+    candidates = [
+        text,
+        re.sub(r",\s*([}\]])", r"\1", text),
+        _repair_truncated_json(text),
+    ]
+    for candidate in candidates:
         try:
             return json.loads(candidate)
         except json.JSONDecodeError:
@@ -429,7 +466,7 @@ def generate_repurpose_pack(
             "temperature": 0.7,
         }
         if active_provider == "groq":
-            kwargs["max_tokens"] = 950
+            kwargs["max_tokens"] = 1400
         if expect_json:
             kwargs["response_format"] = {"type": "json_object"}
 
@@ -459,7 +496,7 @@ def generate_repurpose_pack(
             last_err: Exception | None = None
             for candidate in ordered[:5]:
                 kwargs["model"] = candidate
-                kwargs["max_tokens"] = 950
+                kwargs["max_tokens"] = 950 if "qwen" in candidate.lower() else 1400
                 try:
                     comp = client.chat.completions.create(**kwargs)
                     txt = _msg_text(comp)
