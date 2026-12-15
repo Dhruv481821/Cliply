@@ -73,14 +73,27 @@ def polish_text(text: str) -> str:
     return re.sub(r" {2,}", " ", cleaned).strip()
 
 
-def polish_pack(pack: RepurposePack) -> RepurposePack:
-    """Apply the polish filter across all generated text fields."""
+def _format_mmss(total_seconds: int) -> str:
+    s = max(0, int(total_seconds))
+    hrs, rem = divmod(s, 3600)
+    mins, secs = divmod(rem, 60)
+    if hrs > 0:
+        return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+def polish_pack(pack: RepurposePack, target_duration: int = 30) -> RepurposePack:
+    """Apply the polish filter and enforce target clip duration across generated fields."""
     pack.summary = polish_text(pack.summary)
     pack.voice_profile = polish_text(pack.voice_profile)
+    safe_dur = max(10, min(int(target_duration), 90))
     for clip in pack.viral_clips:
         clip.hook = polish_text(clip.hook)
         clip.why_viral = polish_text(clip.why_viral)
         clip.script = polish_text(clip.script)
+        clip.start_seconds = max(0, int(clip.start_seconds))
+        clip.start_time = _format_mmss(clip.start_seconds)
+        clip.end_time = _format_mmss(clip.start_seconds + safe_dur)
     for post in pack.linkedin_posts:
         post.content = polish_text(post.content)
     pack.x_thread.hook_tweet = polish_text(pack.x_thread.hook_tweet)
@@ -164,11 +177,17 @@ def _split_transcript_chunks(transcript_text: str, max_chars: int = 10000) -> li
     return chunks
 
 
-def _build_chunk_prompt(chunk_text: str, chunk_idx: int, total_chunks: int, voice_instruction: str) -> str:
+def _build_chunk_prompt(
+    chunk_text: str,
+    chunk_idx: int,
+    total_chunks: int,
+    voice_instruction: str,
+    target_duration: int = 30,
+) -> str:
     return f"""You are an elite Content Strategist analyzing Part {chunk_idx}/{total_chunks} of a long video transcript.
 Voice style: {voice_instruction}
 
-Extract the best takeaways and top 1-2 viral clip moments from THIS part only.
+Extract the best takeaways and top 1-2 viral clip moments (~{target_duration} seconds each) from THIS part only.
 Return ONLY valid JSON:
 {{
   "chunk_summary": "2-sentence summary of key insights in this segment.",
@@ -191,7 +210,11 @@ TRANSCRIPT PART {chunk_idx}/{total_chunks}:
 """
 
 
-def _build_generation_prompt(transcript_text: str, voice_instruction: str) -> str:
+def _build_generation_prompt(
+    transcript_text: str,
+    voice_instruction: str,
+    target_duration: int = 30,
+) -> str:
     clipped_transcript = transcript_text[:28000]
     return f"""You are an elite Content Strategist & Viral Scriptwriter.
 Transform the video transcript below into a high-converting content pack matching this voice instruction:
@@ -229,7 +252,7 @@ Return ONLY valid JSON matching this exact schema:
 }}
 
 Requirements:
-- Generate 2 concise viral_clips using real timestamps from the transcript (keep each script under 60 words).
+- Generate 2 concise viral_clips using real timestamps from the transcript, each spanning ~{target_duration} seconds (keep each script under 75 words).
 - Generate 2 concise linkedin_posts (one Storytelling, one Listicle).
 - Generate 1 x_thread with 3 to 4 punchy tweets.
 - Escape all newlines inside JSON strings as \\n and avoid unescaped double quotes.
@@ -419,16 +442,17 @@ def generate_repurpose_pack(
     brand_voice_samples: str | None = None,
     provider: str | None = None,
     api_key: str | None = None,
+    target_duration: int = 30,
 ) -> tuple[RepurposePack, str, str]:
     """Run the multi-step AI Brain pipeline and return (pack, mode, active_provider)."""
     if (provider or "").strip().lower() == "demo":
-        pack = polish_pack(_demo_pack(transcript_text, tone_preset))
+        pack = polish_pack(_demo_pack(transcript_text, tone_preset), target_duration=target_duration)
         return pack, "demo", "demo"
 
     active_provider, resolved_key = _resolve_provider_and_key(provider, api_key)
 
     if not resolved_key:
-        pack = polish_pack(_demo_pack(transcript_text, tone_preset))
+        pack = polish_pack(_demo_pack(transcript_text, tone_preset), target_duration=target_duration)
         return pack, "demo", "demo"
 
     def call_llm(prompt: str, expect_json: bool = False) -> str:
@@ -544,7 +568,9 @@ def generate_repurpose_pack(
         chunks = _split_transcript_chunks(transcript_text, max_chars=10000)
 
         if len(chunks) == 1:
-            generation_prompt = _build_generation_prompt(chunks[0], voice_instruction)
+            generation_prompt = _build_generation_prompt(
+                chunks[0], voice_instruction, target_duration=target_duration
+            )
             raw_json = call_llm(generation_prompt, expect_json=True)
             parsed = _extract_json(raw_json)
             pack = RepurposePack.model_validate(parsed)
@@ -553,7 +579,9 @@ def generate_repurpose_pack(
             chunk_summaries: list[str] = []
             collected_clips: list[ViralClip] = []
             for idx, chunk in enumerate(chunks[:8], start=1):
-                chunk_prompt = _build_chunk_prompt(chunk, idx, min(len(chunks), 8), voice_instruction)
+                chunk_prompt = _build_chunk_prompt(
+                    chunk, idx, min(len(chunks), 8), voice_instruction, target_duration=target_duration
+                )
                 try:
                     c_raw = call_llm(chunk_prompt, expect_json=True)
                     c_parsed = _extract_json(c_raw)
@@ -624,11 +652,11 @@ TRANSCRIPT EXCERPT:
             except Exception:
                 pass
 
-        pack = polish_pack(pack)
+        pack = polish_pack(pack, target_duration=target_duration)
         return pack, "live", active_provider
     except Exception as exc:
         if active_provider == "gemini" and not (api_key and api_key.strip()) and "429" in str(exc):
-            pack = polish_pack(_demo_pack(transcript_text, tone_preset))
+            pack = polish_pack(_demo_pack(transcript_text, tone_preset), target_duration=target_duration)
             return pack, "demo", "demo"
         raise
 

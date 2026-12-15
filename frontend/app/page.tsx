@@ -358,6 +358,7 @@ export default function Home() {
         brand_voice_samples: brandVoiceSamples.trim() || null,
         provider,
         api_key: apiKey.trim() || null,
+        target_duration: clipDuration,
       };
 
       const res = await fetch(`${API_BASE}/api/generate`, {
@@ -718,6 +719,18 @@ export default function Home() {
                       {t}
                     </option>
                   ))}
+                </select>
+
+                <label className="text-xs text-zinc-400">Clip:</label>
+                <select
+                  value={clipDuration}
+                  onChange={(e) => setClipDuration(Number(e.target.value))}
+                  className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
+                >
+                  <option value={15}>15 sec</option>
+                  <option value={30}>30 sec</option>
+                  <option value={45}>45 sec</option>
+                  <option value={60}>60 sec</option>
                 </select>
 
                 <button

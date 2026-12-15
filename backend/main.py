@@ -76,6 +76,7 @@ class GenerateRequest(BaseModel):
     brand_voice_samples: str | None = None
     provider: str | None = None
     api_key: str | None = None
+    target_duration: int = 30
 
 
 class CutClipRequest(BaseModel):
@@ -275,6 +276,7 @@ def generate_pack(
             brand_voice_samples=req.brand_voice_samples,
             provider=req.provider,
             api_key=req.api_key,
+            target_duration=req.target_duration,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"AI generation failed: {exc}") from exc
