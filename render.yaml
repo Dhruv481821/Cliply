@@ -14,6 +14,8 @@ services:
         sync: false
       - key: OPENAI_API_KEY
         sync: false
+      - key: SUPADATA_API_KEY
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: HEAD_ADMIN_EMAIL

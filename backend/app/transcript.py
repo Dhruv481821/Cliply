@@ -177,6 +177,35 @@ def _fetch_via_whisper(video_id: str, provider: str | None, api_key: str | None)
         return [{"text": text, "start": 0.0, "duration": 0.0}] if text.strip() else []
 
 
+def _fetch_via_supadata(video_id: str) -> list[dict[str, Any]]:
+    import os
+
+    supadata_key = os.getenv("SUPADATA_API_KEY", "").strip()
+    if not supadata_key:
+        raise ValueError("SUPADATA_API_KEY not configured")
+
+    resp = requests.get(
+        "https://api.supadata.ai/v1/youtube/transcript",
+        params={"videoId": video_id, "text": "false"},
+        headers={"x-api-key": supadata_key},
+        timeout=20,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    content = data.get("content") or []
+    segments: list[dict[str, Any]] = []
+    for item in content:
+        text = str(item.get("text", "")).replace("\n", " ").strip()
+        if not text:
+            continue
+        offset_ms = float(item.get("offset", 0.0))
+        dur_ms = float(item.get("duration", 0.0))
+        segments.append({"text": text, "start": offset_ms / 1000.0, "duration": dur_ms / 1000.0})
+    if not segments:
+        raise ValueError("Supadata returned empty transcript.")
+    return segments
+
+
 def fetch_youtube_transcript(
     youtube_url: str,
     provider: str | None = None,
@@ -187,13 +216,28 @@ def fetch_youtube_transcript(
     if not video_id:
         raise ValueError("Invalid YouTube URL. Please provide a valid watch, shorts, or youtu.be link.")
 
-    try:
-        raw_segments = _fetch_via_transcript_api(video_id)
-    except Exception:
+    raw_segments: list[dict[str, Any]] | None = None
+    last_err: Exception | None = None
+
+    for fetcher in (
+        lambda: _fetch_via_supadata(video_id),
+        lambda: _fetch_via_transcript_api(video_id),
+        lambda: _fetch_via_yt_dlp(video_id),
+        lambda: _fetch_via_whisper(video_id, provider, api_key),
+    ):
         try:
-            raw_segments = _fetch_via_yt_dlp(video_id)
-        except Exception:
-            raw_segments = _fetch_via_whisper(video_id, provider, api_key)
+            raw_segments = fetcher()
+            if raw_segments:
+                break
+        except Exception as exc:
+            last_err = exc
+            continue
+
+    if not raw_segments:
+        raise ValueError(
+            f"YouTube blocked automated transcript fetch from cloud IP ({last_err}). "
+            "Add free SUPADATA_API_KEY in Render (supadata.ai) for 100% cloud YouTube support, or paste transcript manually."
+        )
 
     formatted_lines: list[str] = []
     segments: list[dict[str, Any]] = []
